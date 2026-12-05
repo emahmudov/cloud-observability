@@ -1,7 +1,7 @@
 {
   "uid": "ukc-wakeup-slo",
   "title": "Unikraft Cloud · Wakeup SLO",
-  "description": "Scale-to-zero wakeup latency SLO (99 % within 32 ms), synthetic probes and console logs.",
+  "description": "Scale-to-zero wakeup latency SLO (99 % of wakeups within the objective of their metro), synthetic probes and console logs.",
   "tags": [
     "unikraft",
     "observability"
@@ -128,7 +128,7 @@
   "panels": [
     {
       "type": "row",
-      "title": "Service level: 99% of wakeups within 32 ms",
+      "title": "Service level: 99% of wakeups within the objective of their metro",
       "id": 1,
       "collapsed": false,
       "gridPos": {
@@ -141,8 +141,8 @@
     },
     {
       "type": "stat",
-      "title": "Wakeup SLI, last 1h (share within 32 ms)",
-      "description": "Share of wakeups in the last hour that completed within 32 ms (bucket le=0.032 of instance_wakeup_latency_seconds). Target 99 %. Empty when an instance had no wakeups in the hour.",
+      "title": "Wakeup SLI, last 1h (share within objective)",
+      "description": "Share of wakeups in the last hour that completed within the objective of their metro (the bucket of instance_wakeup_latency_seconds at the objective edge). Target 99 %. Empty when an instance had no wakeups in the hour, or when its metro has no objective.",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
@@ -154,7 +154,7 @@
             "uid": "mimir"
           },
           "refId": "A",
-          "expr": "metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate1h{metro=~\"$metro\"} * on (instance_uuid) group_left (instance_name) max by (instance_uuid, instance_name) (ukc_instance_info{metro=~\"$metro\", instance_name=~\"$instance\"})",
+          "expr": "metro_instance_uuid:instance_wakeup_sli:ratio_rate1h{metro=~\"$metro\"} * on (instance_uuid) group_left (instance_name) max by (instance_uuid, instance_name) (ukc_instance_info{metro=~\"$metro\", instance_name=~\"$instance\"})",
           "legendFormat": "{{instance_name}}",
           "range": true,
           "instant": false,
@@ -205,8 +205,76 @@
       "id": 2,
       "gridPos": {
         "h": 5,
-        "w": 6,
+        "w": 5,
         "x": 0,
+        "y": 1
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Objective per metro",
+      "description": "Wakeup objectives are data: the recording rule metro:instance_wakeup_slo_objective:seconds has one line per metro, set from the measured baseline. A metro with wakeups but no line raises UnikraftWakeupObjectiveMissing.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "refId": "A",
+          "expr": "metro:instance_wakeup_slo_objective:seconds{metro=~\"$metro\"}",
+          "legendFormat": "{{metro}}",
+          "range": true,
+          "instant": false,
+          "format": "time_series",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [],
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 3,
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 5,
         "y": 1
       }
     },
@@ -225,7 +293,7 @@
             "uid": "mimir"
           },
           "refId": "A",
-          "expr": "(1 - metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate1h{metro=~\"$metro\"}) / 0.01 * on (instance_uuid) group_left (instance_name) max by (instance_uuid, instance_name) (ukc_instance_info{metro=~\"$metro\", instance_name=~\"$instance\"})",
+          "expr": "(1 - metro_instance_uuid:instance_wakeup_sli:ratio_rate1h{metro=~\"$metro\"}) / 0.01 * on (instance_uuid) group_left (instance_name) max by (instance_uuid, instance_name) (ukc_instance_info{metro=~\"$metro\", instance_name=~\"$instance\"})",
           "legendFormat": "{{instance_name}}",
           "range": true,
           "instant": false,
@@ -277,11 +345,11 @@
         "wideLayout": true,
         "showPercentChange": false
       },
-      "id": 3,
+      "id": 4,
       "gridPos": {
         "h": 5,
-        "w": 6,
-        "x": 6,
+        "w": 5,
+        "x": 9,
         "y": 1
       }
     },
@@ -345,11 +413,11 @@
         "wideLayout": true,
         "showPercentChange": false
       },
-      "id": 4,
+      "id": 5,
       "gridPos": {
         "h": 5,
-        "w": 6,
-        "x": 12,
+        "w": 5,
+        "x": 14,
         "y": 1
       }
     },
@@ -420,18 +488,18 @@
         "wideLayout": true,
         "showPercentChange": false
       },
-      "id": 5,
+      "id": 6,
       "gridPos": {
         "h": 5,
-        "w": 6,
-        "x": 18,
+        "w": 5,
+        "x": 19,
         "y": 1
       }
     },
     {
       "type": "row",
       "title": "Wakeup latency",
-      "id": 6,
+      "id": 7,
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -444,7 +512,7 @@
     {
       "type": "timeseries",
       "title": "Wakeup latency p50 / p95 / p99 (5m)",
-      "description": "Quantiles interpolated inside power-of-two buckets, so values between 16 and 32 ms are estimates. The dashed line is the 32 ms SLO edge.",
+      "description": "Quantiles interpolated inside power-of-two buckets, so a value between two bucket edges is an estimate. The dashed red lines are the objectives of the selected metros.",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
@@ -488,6 +556,19 @@
           "instant": false,
           "format": "time_series",
           "editorMode": "code"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "refId": "D",
+          "expr": "metro:instance_wakeup_slo_objective:seconds{metro=~\"$metro\"}",
+          "legendFormat": "objective {{metro}}",
+          "range": true,
+          "instant": false,
+          "format": "time_series",
+          "editorMode": "code"
         }
       ],
       "fieldConfig": {
@@ -513,7 +594,7 @@
               "type": "linear"
             },
             "thresholdsStyle": {
-              "mode": "dashed"
+              "mode": "off"
             },
             "barAlignment": 0,
             "hideFrom": {
@@ -531,16 +612,46 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "red",
-                "value": 0.032
               }
             ]
           },
           "decimals": 3
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^objective .*"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -558,7 +669,7 @@
           "sort": "desc"
         }
       },
-      "id": 7,
+      "id": 8,
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -646,7 +757,7 @@
           "decimals": 3
         }
       },
-      "id": 8,
+      "id": 9,
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -657,7 +768,7 @@
     {
       "type": "row",
       "title": "Error budget",
-      "id": 9,
+      "id": 10,
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -682,7 +793,7 @@
             "uid": "mimir"
           },
           "refId": "A",
-          "expr": "(1 - metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate5m{metro=~\"$metro\"}) / 0.01 * on (instance_uuid) group_left (instance_name) max by (instance_uuid, instance_name) (ukc_instance_info{metro=~\"$metro\", instance_name=~\"$instance\"})",
+          "expr": "(1 - metro_instance_uuid:instance_wakeup_sli:ratio_rate5m{metro=~\"$metro\"}) / 0.01 * on (instance_uuid) group_left (instance_name) max by (instance_uuid, instance_name) (ukc_instance_info{metro=~\"$metro\", instance_name=~\"$instance\"})",
           "legendFormat": "{{instance_name}} 5m",
           "range": true,
           "instant": false,
@@ -695,7 +806,7 @@
             "uid": "mimir"
           },
           "refId": "B",
-          "expr": "(1 - metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate30m{metro=~\"$metro\"}) / 0.01 * on (instance_uuid) group_left (instance_name) max by (instance_uuid, instance_name) (ukc_instance_info{metro=~\"$metro\", instance_name=~\"$instance\"})",
+          "expr": "(1 - metro_instance_uuid:instance_wakeup_sli:ratio_rate30m{metro=~\"$metro\"}) / 0.01 * on (instance_uuid) group_left (instance_name) max by (instance_uuid, instance_name) (ukc_instance_info{metro=~\"$metro\", instance_name=~\"$instance\"})",
           "legendFormat": "{{instance_name}} 30m",
           "range": true,
           "instant": false,
@@ -708,7 +819,7 @@
             "uid": "mimir"
           },
           "refId": "C",
-          "expr": "(1 - metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate1h{metro=~\"$metro\"}) / 0.01 * on (instance_uuid) group_left (instance_name) max by (instance_uuid, instance_name) (ukc_instance_info{metro=~\"$metro\", instance_name=~\"$instance\"})",
+          "expr": "(1 - metro_instance_uuid:instance_wakeup_sli:ratio_rate1h{metro=~\"$metro\"}) / 0.01 * on (instance_uuid) group_left (instance_name) max by (instance_uuid, instance_name) (ukc_instance_info{metro=~\"$metro\", instance_name=~\"$instance\"})",
           "legendFormat": "{{instance_name}} 1h",
           "range": true,
           "instant": false,
@@ -721,7 +832,7 @@
             "uid": "mimir"
           },
           "refId": "D",
-          "expr": "(1 - metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate6h{metro=~\"$metro\"}) / 0.01 * on (instance_uuid) group_left (instance_name) max by (instance_uuid, instance_name) (ukc_instance_info{metro=~\"$metro\", instance_name=~\"$instance\"})",
+          "expr": "(1 - metro_instance_uuid:instance_wakeup_sli:ratio_rate6h{metro=~\"$metro\"}) / 0.01 * on (instance_uuid) group_left (instance_name) max by (instance_uuid, instance_name) (ukc_instance_info{metro=~\"$metro\", instance_name=~\"$instance\"})",
           "legendFormat": "{{instance_name}} 6h",
           "range": true,
           "instant": false,
@@ -801,7 +912,7 @@
           "sort": "desc"
         }
       },
-      "id": 10,
+      "id": 11,
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -896,7 +1007,7 @@
           "sort": "desc"
         }
       },
-      "id": 11,
+      "id": 12,
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -907,7 +1018,7 @@
     {
       "type": "row",
       "title": "Synthetic probes (blackbox, from the laptop)",
-      "id": 12,
+      "id": 13,
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -1004,7 +1115,7 @@
           "sort": "desc"
         }
       },
-      "id": 13,
+      "id": 14,
       "gridPos": {
         "h": 8,
         "w": 24,
@@ -1102,7 +1213,7 @@
       "repeat": "instance",
       "repeatDirection": "h",
       "maxPerRow": 3,
-      "id": 14,
+      "id": 15,
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -1113,7 +1224,7 @@
     {
       "type": "row",
       "title": "Inventory and console",
-      "id": 15,
+      "id": 16,
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -1195,7 +1306,7 @@
           }
         }
       ],
-      "id": 16,
+      "id": 17,
       "gridPos": {
         "h": 6,
         "w": 24,
@@ -1234,7 +1345,7 @@
         "dedupStrategy": "none",
         "enableInfiniteScrolling": false
       },
-      "id": 17,
+      "id": 18,
       "gridPos": {
         "h": 12,
         "w": 24,

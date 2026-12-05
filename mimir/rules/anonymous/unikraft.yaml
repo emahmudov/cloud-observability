@@ -1,10 +1,19 @@
 # Mimir ruler, tenant "anonymous", namespace "unikraft".
 #
-# Wakeup SLO: 99 % of scale-to-zero wakeups complete within 32 ms.
-#   - 32 ms is a bucket edge of instance_wakeup_latency_seconds (powers of two),
-#     so the SLI is exact: good = bucket{le="0.032"}, total = _count.
-#   - The le matcher accepts both spellings ("0.032" after Prometheus 3
-#     normalisation and the raw "0.032000" the API sends).
+# Wakeup SLO: 99 % of scale-to-zero wakeups complete within the objective of
+# their metro. The objectives are data, kept in one recording rule
+# (metro:instance_wakeup_slo_objective:seconds) with one line per metro:
+#   fra  32 ms   every wakeup of both demo instances finished within 32 ms
+#   was  64 ms   nearly every wakeup took between 32 and 64 ms
+# (baseline from the first hours of data, 06.12.2026). The first version had a
+# single 32 ms objective for all metros, and it paged for was all night although
+# nothing was broken there: that metro is simply slower. A metro without an
+# objective gets no SLI, and UnikraftWakeupObjectiveMissing asks for one as soon
+# as it sees wakeups there, so no metro is ever measured against a guess.
+#   - Objectives sit on bucket edges of instance_wakeup_latency_seconds (powers
+#     of two), so the SLI is exact: good = bucket{le=objective}, total = _count.
+#   - The le label of an objective must be spelled like the stored bucket label.
+#     Prometheus 3 scraping (Alloy) normalises the API's "0.032000" to "0.032".
 #   - Error budget = 1 %. Multi-window, multi-burn-rate alerts follow the
 #     Google SRE workbook: 14.4x over 1h+5m pages, 6x over 6h+30m tickets.
 # Ratios are NaN when an instance had no wakeups in the window; NaN never
@@ -13,28 +22,48 @@ groups:
   - name: unikraft-recording
     interval: 30s
     rules:
+      # SLO objectives as data. Value = objective in seconds; le = the same
+      # bucket edge, spelled like the stored bucket label. One line per metro.
+      - record: metro:instance_wakeup_slo_objective:seconds
+        expr: |
+          label_replace(label_replace(vector(0.032), "metro", "fra", "", ""), "le", "0.032", "", "")
+          or
+          label_replace(label_replace(vector(0.064), "metro", "was", "", ""), "le", "0.064", "", "")
+
       - record: metro_instance_uuid:instance_wakeups:rate5m
         expr: |
           sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_count{job="instances"}[5m]))
 
-      - record: metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate5m
+      - record: metro_instance_uuid:instance_wakeup_sli:ratio_rate5m
         expr: |
-          sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_bucket{job="instances", le=~"0\\.0320*"}[5m]))
+          sum by (metro, instance_uuid) (
+            rate(instance_wakeup_latency_seconds_bucket{job="instances"}[5m])
+            and on (metro, le) metro:instance_wakeup_slo_objective:seconds
+          )
           /
           sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_count{job="instances"}[5m]))
-      - record: metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate30m
+      - record: metro_instance_uuid:instance_wakeup_sli:ratio_rate30m
         expr: |
-          sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_bucket{job="instances", le=~"0\\.0320*"}[30m]))
+          sum by (metro, instance_uuid) (
+            rate(instance_wakeup_latency_seconds_bucket{job="instances"}[30m])
+            and on (metro, le) metro:instance_wakeup_slo_objective:seconds
+          )
           /
           sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_count{job="instances"}[30m]))
-      - record: metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate1h
+      - record: metro_instance_uuid:instance_wakeup_sli:ratio_rate1h
         expr: |
-          sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_bucket{job="instances", le=~"0\\.0320*"}[1h]))
+          sum by (metro, instance_uuid) (
+            rate(instance_wakeup_latency_seconds_bucket{job="instances"}[1h])
+            and on (metro, le) metro:instance_wakeup_slo_objective:seconds
+          )
           /
           sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_count{job="instances"}[1h]))
-      - record: metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate6h
+      - record: metro_instance_uuid:instance_wakeup_sli:ratio_rate6h
         expr: |
-          sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_bucket{job="instances", le=~"0\\.0320*"}[6h]))
+          sum by (metro, instance_uuid) (
+            rate(instance_wakeup_latency_seconds_bucket{job="instances"}[6h])
+            and on (metro, le) metro:instance_wakeup_slo_objective:seconds
+          )
           /
           sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_count{job="instances"}[6h]))
 
@@ -81,9 +110,9 @@ groups:
 
       - alert: UnikraftWakeupSLOFastBurn
         expr: |
-          (1 - metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate1h) > (14.4 * 0.01)
+          (1 - metro_instance_uuid:instance_wakeup_sli:ratio_rate1h) > (14.4 * 0.01)
           and
-          (1 - metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate5m) > (14.4 * 0.01)
+          (1 - metro_instance_uuid:instance_wakeup_sli:ratio_rate5m) > (14.4 * 0.01)
         for: 2m
         labels:
           severity: critical
@@ -91,16 +120,17 @@ groups:
           summary: >-
             Wakeup SLO burning fast for {{ with printf "ukc_instance_info{instance_uuid='%s'}" $labels.instance_uuid | query }}{{ . | first | label "instance_name" }}{{ else }}{{ $labels.instance_uuid }}{{ end }} in {{ $labels.metro }}
           description: >-
-            {{ $value | humanizePercentage }} of wakeups in the last hour took longer than
-            32 ms (budget 1 %, burn rate above 14.4x over both 1h and 5m). At this rate
-            2 % of a 30-day error budget is spent every hour.
+            {{ $value | humanizePercentage }} of wakeups in the last hour took longer than the
+            {{ with printf "metro:instance_wakeup_slo_objective:seconds{metro='%s'}" $labels.metro | query }}{{ . | first | value | humanizeDuration }}{{ else }}metro{{ end }}
+            objective of {{ $labels.metro }} (budget 1 %, burn rate above 14.4x over both
+            1h and 5m). At this rate 2 % of a 30-day error budget is spent every hour.
           runbook_url: https://github.com/emahmudov/unikraft-cloud-observability/blob/main/docs/runbooks.md#unikraftwakeupslofastburn
 
       - alert: UnikraftWakeupSLOSlowBurn
         expr: |
-          (1 - metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate6h) > (6 * 0.01)
+          (1 - metro_instance_uuid:instance_wakeup_sli:ratio_rate6h) > (6 * 0.01)
           and
-          (1 - metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate30m) > (6 * 0.01)
+          (1 - metro_instance_uuid:instance_wakeup_sli:ratio_rate30m) > (6 * 0.01)
         for: 15m
         labels:
           severity: warning
@@ -108,10 +138,28 @@ groups:
           summary: >-
             Wakeup SLO burning slowly for {{ with printf "ukc_instance_info{instance_uuid='%s'}" $labels.instance_uuid | query }}{{ . | first | label "instance_name" }}{{ else }}{{ $labels.instance_uuid }}{{ end }} in {{ $labels.metro }}
           description: >-
-            {{ $value | humanizePercentage }} of wakeups in the last 6 hours took longer
-            than 32 ms (budget 1 %, burn rate above 6x over both 6h and 30m). At this rate
-            5 % of a 30-day error budget is spent every 6 hours.
+            {{ $value | humanizePercentage }} of wakeups in the last 6 hours took longer than the
+            {{ with printf "metro:instance_wakeup_slo_objective:seconds{metro='%s'}" $labels.metro | query }}{{ . | first | value | humanizeDuration }}{{ else }}metro{{ end }}
+            objective of {{ $labels.metro }} (budget 1 %, burn rate above 6x over both
+            6h and 30m). At this rate 5 % of a 30-day error budget is spent every 6 hours.
           runbook_url: https://github.com/emahmudov/unikraft-cloud-observability/blob/main/docs/runbooks.md#unikraftwakeupsloslowburn
+
+      - alert: UnikraftWakeupObjectiveMissing
+        expr: |
+          sum by (metro) (metro_instance_uuid:instance_wakeups:rate5m) > 0
+          unless on (metro)
+          metro:instance_wakeup_slo_objective:seconds
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            Wakeups in metro {{ $labels.metro }} are not covered by a wakeup SLO
+          description: >-
+            Instances in {{ $labels.metro }} scale to zero and wake up, but the metro has no
+            line in metro:instance_wakeup_slo_objective:seconds, so no SLI is computed there
+            and no burn alert can fire. Measure a baseline and add an objective.
+          runbook_url: https://github.com/emahmudov/unikraft-cloud-observability/blob/main/docs/runbooks.md#unikraftwakeupobjectivemissing
 
       - alert: UnikraftEndpointProbeFailing
         expr: target:probe_success:ratio_avg5m < 0.8

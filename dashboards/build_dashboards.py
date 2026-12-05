@@ -24,7 +24,8 @@ LOKI = {"type": "loki", "uid": "loki"}
 SLO_TARGET = 0.99
 ERROR_BUDGET = round(1 - SLO_TARGET, 4)          # 0.01
 FAST_BURN, SLOW_BURN = 14.4, 6
-SLI = "metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate{w}"
+SLI = "metro_instance_uuid:instance_wakeup_sli:ratio_rate{w}"
+OBJECTIVE = "metro:instance_wakeup_slo_objective:seconds"   # one series per metro, value in s
 
 # Right-hand side of every name join. max by () guarantees one series per uuid.
 INFO = 'max by (instance_uuid, instance_name) (ukc_instance_info{metro=~"$metro", instance_name=~"$instance"})'
@@ -222,39 +223,57 @@ def dashboard(uid: str, title: str, description: str, layout: Layout, variables:
     }
 
 
+# Objective series drawn as dashed red reference lines.
+OBJECTIVE_LINE = {"matcher": {"id": "byRegexp", "options": "^objective .*"},
+                  "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}},
+                                 {"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [10, 10]}},
+                                 {"id": "custom.fillOpacity", "value": 0},
+                                 {"id": "custom.lineWidth", "value": 2}]}
+
+
 # --------------------------------------------------------------------------- 1. Wakeup SLO
 def wakeup_slo() -> dict:
     L = Layout()
-    L.row(f"Service level: {SLO_TARGET:.0%} of wakeups within 32 ms")
-    L.add(stat("Wakeup SLI, last 1h (share within 32 ms)",
+    L.row(f"Service level: {SLO_TARGET:.0%} of wakeups within the objective of their metro")
+    L.add(stat("Wakeup SLI, last 1h (share within objective)",
                [prom(SLI.format(w="1h") + '{metro=~"$metro"}' + NAMED, "{{instance_name}}")],
                "percentunit", steps(("red", None), ("green", SLO_TARGET)), decimals=2,
-               description="Share of wakeups in the last hour that completed within 32 ms "
-                           "(bucket le=0.032 of instance_wakeup_latency_seconds). Target 99 %. "
-                           "Empty when an instance had no wakeups in the hour."), 6, 5)
+               description="Share of wakeups in the last hour that completed within the objective "
+                           "of their metro (the bucket of instance_wakeup_latency_seconds at the "
+                           "objective edge). Target 99 %. Empty when an instance had no wakeups "
+                           "in the hour, or when its metro has no objective."), 5, 5)
+    L.add(stat("Objective per metro",
+               [prom(OBJECTIVE + '{metro=~"$metro"}', "{{metro}}")],
+               "s", steps(("blue", None)), decimals=0, color_mode="value", fixed_color="blue", graph="none",
+               description="Wakeup objectives are data: the recording rule "
+                           "metro:instance_wakeup_slo_objective:seconds has one line per metro, set "
+                           "from the measured baseline. A metro with wakeups but no line raises "
+                           "UnikraftWakeupObjectiveMissing."), 4, 5)
     L.add(stat("Error-budget burn rate, 1h",
                [prom(f"(1 - {SLI.format(w='1h')}{{metro=~\"$metro\"}}) / {ERROR_BUDGET}" + NAMED, "{{instance_name}}")],
                "none", steps(("green", None), ("orange", SLOW_BURN), ("red", FAST_BURN)), decimals=2,
                description="How many times faster than sustainable the 1 % error budget is spent. "
-                           "1 = exactly on budget; 6 sustained = ticket; 14.4 sustained = page."), 6, 5)
+                           "1 = exactly on budget; 6 sustained = ticket; 14.4 sustained = page."), 5, 5)
     L.add(stat("Wakeups per minute (5m rate)",
                [prom("metro_instance_uuid:instance_wakeups:rate5m{metro=~\"$metro\"} * 60" + NAMED, "{{instance_name}}")],
                "none", steps(("blue", None)), decimals=1, color_mode="value", fixed_color="blue",
-               description="Scale-to-zero wakeups per minute, from instance_wakeup_latency_seconds_count."), 6, 5)
+               description="Scale-to-zero wakeups per minute, from instance_wakeup_latency_seconds_count."), 5, 5)
     L.add(stat("Probe success, last 1h",
                [prom('avg by (instance_name) (avg_over_time(probe_success{job="blackbox", metro=~"$metro", instance_name=~"$instance"}[1h]))',
                      "{{instance_name}}")],
                "percentunit", steps(("red", None), ("orange", 0.8), ("green", 0.99)), decimals=2,
-               description="Share of blackbox HTTPS probes (every 15 s, from this laptop) that returned 2xx."), 6, 5)
+               description="Share of blackbox HTTPS probes (every 15 s, from this laptop) that returned 2xx."), 5, 5)
 
     L.row("Wakeup latency")
     L.add(timeseries("Wakeup latency p50 / p95 / p99 (5m)",
                      refs(prom("metro_instance_uuid:instance_wakeup_latency_seconds:p50_rate5m{metro=~\"$metro\"}" + NAMED, "{{instance_name}} p50"),
                           prom("metro_instance_uuid:instance_wakeup_latency_seconds:p95_rate5m{metro=~\"$metro\"}" + NAMED, "{{instance_name}} p95"),
-                          prom("metro_instance_uuid:instance_wakeup_latency_seconds:p99_rate5m{metro=~\"$metro\"}" + NAMED, "{{instance_name}} p99")),
-                     unit="s", decimals=3, thresholds=steps(("green", None), ("red", 0.032)), threshold_style="dashed",
-                     description="Quantiles interpolated inside power-of-two buckets, so values between "
-                                 "16 and 32 ms are estimates. The dashed line is the 32 ms SLO edge."), 12, 9)
+                          prom("metro_instance_uuid:instance_wakeup_latency_seconds:p99_rate5m{metro=~\"$metro\"}" + NAMED, "{{instance_name}} p99"),
+                          prom(OBJECTIVE + '{metro=~"$metro"}', "objective {{metro}}")),
+                     unit="s", decimals=3, overrides=[OBJECTIVE_LINE],
+                     description="Quantiles interpolated inside power-of-two buckets, so a value between "
+                                 "two bucket edges is an estimate. The dashed red lines are the objectives "
+                                 "of the selected metros."), 12, 9)
     L.add(heatmap("Wakeup latency distribution",
                   [prom('sum by (le) (increase(instance_wakeup_latency_seconds_bucket{job="instances", metro=~"$metro"}[$__interval])'
                         + NAMED + ")", "{{le}}", fmt="heatmap", interval="1m")],
@@ -310,7 +329,8 @@ def wakeup_slo() -> dict:
                            "timestamps are the time the bridge read the line. Open a line for its "
                            "structured metadata (instance_uuid, component)."), 24, 12)
     return dashboard("ukc-wakeup-slo", "Unikraft Cloud · Wakeup SLO",
-                     "Scale-to-zero wakeup latency SLO (99 % within 32 ms), synthetic probes and console logs.",
+                     "Scale-to-zero wakeup latency SLO (99 % of wakeups within the objective of their metro), "
+                     "synthetic probes and console logs.",
                      L, VARIABLES)
 
 
