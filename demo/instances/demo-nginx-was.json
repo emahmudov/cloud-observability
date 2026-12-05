@@ -1,0 +1,23 @@
+{
+  "name": "demo-nginx-was",
+  "image": "nginx:latest",
+  "memory_mb": 256,
+  "service_group": {
+    "services": [
+      {
+        "port": 443,
+        "destination_port": 8080,
+        "handlers": [
+          "tls",
+          "http"
+        ]
+      }
+    ]
+  },
+  "autostart": true,
+  "scale_to_zero": {
+    "policy": "on",
+    "stateful": false,
+    "cooldown_time_ms": 1000
+  }
+}
