@@ -1,0 +1,3 @@
+# No app plugins are provisioned; the file exists so Grafana finds the directory.
+apiVersion: 1
+apps: []

@@ -1,0 +1,49 @@
+# Alertmanager configuration for tenant "anonymous" (plain Alertmanager format).
+# Receivers are webhooks on the bridge, which prints and ships every notification
+# to Loki ({source="alertmanager"}).
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: ticket
+  group_by: [alertname, metro]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # Dead man's switch: proves the whole alerting path works end to end.
+    - receiver: heartbeat
+      matchers:
+        - alertname="Watchdog"
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 5m
+    - receiver: page
+      matchers:
+        - severity="critical"
+      repeat_interval: 1h
+    - receiver: ticket
+      matchers:
+        - severity="warning"
+
+receivers:
+  - name: heartbeat
+    webhook_configs:
+      - url: http://bridge:8080/alerts/ticket
+        send_resolved: true
+  - name: page
+    webhook_configs:
+      - url: http://bridge:8080/alerts/page
+        send_resolved: true
+  - name: ticket
+    webhook_configs:
+      - url: http://bridge:8080/alerts/ticket
+        send_resolved: true
+
+inhibit_rules:
+  # When a metro cannot be scraped, its SLO burn alerts carry no information.
+  - source_matchers:
+      - alertname="UnikraftMetricsScrapeFailing"
+    target_matchers:
+      - alertname=~"UnikraftWakeupSLOFastBurn|UnikraftWakeupSLOSlowBurn"
+    equal: [metro]

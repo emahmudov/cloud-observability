@@ -1,0 +1,168 @@
+# Local observability stack for a Unikraft Cloud account (Grafana LGTM without Tempo).
+#   alloy  : scrapes the Unikraft metrics API (5 metros), runs blackbox probes,
+#            receives console logs from the bridge, writes to Mimir and Loki
+#   bridge : stdlib Python; instance inventory + console log tailing + Alertmanager webhook sink
+#   mimir  : metrics, recording/alerting rules (ruler) and Alertmanager, monolithic
+#   loki   : logs, single binary
+#   grafana: dashboards as code, provisioned read-only
+# All ports are published on 127.0.0.1 only. The API token reaches containers only
+# as the Docker secret "ukc_token" (/run/secrets/ukc_token).
+name: ukc-observability
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mimir:
+    image: grafana/mimir:3.2.7
+    command: ["-config.file=/etc/mimir/mimir.yaml"]
+    volumes:
+      - ./mimir/mimir.yaml:/etc/mimir/mimir.yaml:ro
+      - ./mimir/rules:/etc/mimir/rules:ro
+      - ./mimir/alertmanager:/etc/mimir/alertmanager:ro
+      - mimir-data:/data
+    ports:
+      - "127.0.0.1:9009:9009"
+    networks: [obs]
+    restart: unless-stopped
+    logging: *logging
+    # The image is distroless (no shell), so there is no in-container healthcheck;
+    # scripts/check.sh probes /ready from the host.
+
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    networks: [obs]
+    restart: unless-stopped
+    logging: *logging
+
+  alloy:
+    image: grafana/alloy:v1.22.0
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy-data:/var/lib/alloy/data
+    secrets:
+      - ukc_token
+    ports:
+      - "127.0.0.1:12345:12345"
+    depends_on:
+      - mimir
+      - loki
+    networks: [obs]
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - 'exec 3<>/dev/tcp/127.0.0.1/12345 && printf "GET /-/ready HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 && grep -q " 200 " <&3'
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  bridge:
+    image: python:3.12-alpine
+    command: ["python", "-u", "/app/ukc_bridge.py"]
+    working_dir: /app
+    # Root inside the container but with every capability dropped and a
+    # read-only root filesystem: enough to write its own named state volume.
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      UKC_METROS: dal,fra,sfo,sin,was
+      UKC_TOKEN_PATH: /run/secrets/ukc_token
+      LOKI_PUSH_URL: http://alloy:3500/loki/api/v1/push
+      POLL_INTERVAL_SECONDS: "15"
+      STATE_DIR: /var/lib/ukc-bridge
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./bridge:/app:ro
+      - bridge-state:/var/lib/ukc-bridge
+    secrets:
+      - ukc_token
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      alloy:
+        condition: service_healthy
+    networks: [obs]
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_ADMIN_PASSWORD:?set GF_ADMIN_PASSWORD in .env}
+      GF_SERVER_ROOT_URL: http://localhost:3000/
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_ALLOW_ORG_CREATE: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_ANALYTICS_FEEDBACK_LINKS_ENABLED: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/ukc-wakeup-slo.json
+      GF_LOG_LEVEL: warn
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - mimir
+      - loki
+    networks: [obs]
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+secrets:
+  ukc_token:
+    file: ${UKC_TOKEN_FILE:?set UKC_TOKEN_FILE in .env}
+
+volumes:
+  mimir-data:
+  loki-data:
+  alloy-data:
+  bridge-state:
+  grafana-data:
+
+networks:
+  obs:
+    name: ukc-observability

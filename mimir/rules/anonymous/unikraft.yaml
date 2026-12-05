@@ -1,0 +1,211 @@
+# Mimir ruler, tenant "anonymous", namespace "unikraft".
+#
+# Wakeup SLO: 99 % of scale-to-zero wakeups complete within 32 ms.
+#   - 32 ms is a bucket edge of instance_wakeup_latency_seconds (powers of two),
+#     so the SLI is exact: good = bucket{le="0.032"}, total = _count.
+#   - The le matcher accepts both spellings ("0.032" after Prometheus 3
+#     normalisation and the raw "0.032000" the API sends).
+#   - Error budget = 1 %. Multi-window, multi-burn-rate alerts follow the
+#     Google SRE workbook: 14.4x over 1h+5m pages, 6x over 6h+30m tickets.
+# Ratios are NaN when an instance had no wakeups in the window; NaN never
+# matches an alert threshold.
+groups:
+  - name: unikraft-recording
+    interval: 30s
+    rules:
+      - record: metro_instance_uuid:instance_wakeups:rate5m
+        expr: |
+          sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_count{job="instances"}[5m]))
+
+      - record: metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate5m
+        expr: |
+          sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_bucket{job="instances", le=~"0\\.0320*"}[5m]))
+          /
+          sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_count{job="instances"}[5m]))
+      - record: metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate30m
+        expr: |
+          sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_bucket{job="instances", le=~"0\\.0320*"}[30m]))
+          /
+          sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_count{job="instances"}[30m]))
+      - record: metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate1h
+        expr: |
+          sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_bucket{job="instances", le=~"0\\.0320*"}[1h]))
+          /
+          sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_count{job="instances"}[1h]))
+      - record: metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate6h
+        expr: |
+          sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_bucket{job="instances", le=~"0\\.0320*"}[6h]))
+          /
+          sum by (metro, instance_uuid) (rate(instance_wakeup_latency_seconds_count{job="instances"}[6h]))
+
+      - record: metro_instance_uuid:instance_wakeup_latency_seconds:p50_rate5m
+        expr: |
+          histogram_quantile(0.50, sum by (metro, instance_uuid, le) (rate(instance_wakeup_latency_seconds_bucket{job="instances"}[5m])))
+      - record: metro_instance_uuid:instance_wakeup_latency_seconds:p95_rate5m
+        expr: |
+          histogram_quantile(0.95, sum by (metro, instance_uuid, le) (rate(instance_wakeup_latency_seconds_bucket{job="instances"}[5m])))
+      - record: metro_instance_uuid:instance_wakeup_latency_seconds:p99_rate5m
+        expr: |
+          histogram_quantile(0.99, sum by (metro, instance_uuid, le) (rate(instance_wakeup_latency_seconds_bucket{job="instances"}[5m])))
+
+      - record: metro:instance_wakeup_latency_seconds:p50_rate5m
+        expr: |
+          histogram_quantile(0.50, sum by (metro, le) (rate(instance_wakeup_latency_seconds_bucket{job="instances"}[5m])))
+      - record: metro:instance_wakeup_latency_seconds:p95_rate5m
+        expr: |
+          histogram_quantile(0.95, sum by (metro, le) (rate(instance_wakeup_latency_seconds_bucket{job="instances"}[5m])))
+      - record: metro:instance_wakeup_latency_seconds:p99_rate5m
+        expr: |
+          histogram_quantile(0.99, sum by (metro, le) (rate(instance_wakeup_latency_seconds_bucket{job="instances"}[5m])))
+
+      - record: target:probe_success:ratio_avg5m
+        expr: |
+          avg by (metro, instance_name, s2z_mode, instance) (avg_over_time(probe_success{job="blackbox"}[5m]))
+
+  - name: unikraft-alerts
+    interval: 30s
+    rules:
+      - alert: UnikraftMetricsScrapeFailing
+        expr: up{job="instances"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: >-
+            Unikraft Cloud metrics for metro {{ $labels.metro }} cannot be scraped
+          description: >-
+            Alloy has failed to scrape https://{{ $labels.instance }}/v1/instances/metrics
+            for 5 minutes. Platform metrics and the wakeup SLO for this metro are blind
+            until it recovers; the SLO burn alerts of the metro are inhibited meanwhile.
+          runbook_url: https://github.com/emahmudov/unikraft-cloud-observability/blob/main/docs/runbooks.md#unikraftmetricsscrapefailing
+
+      - alert: UnikraftWakeupSLOFastBurn
+        expr: |
+          (1 - metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate1h) > (14.4 * 0.01)
+          and
+          (1 - metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate5m) > (14.4 * 0.01)
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: >-
+            Wakeup SLO burning fast for {{ with printf "ukc_instance_info{instance_uuid='%s'}" $labels.instance_uuid | query }}{{ . | first | label "instance_name" }}{{ else }}{{ $labels.instance_uuid }}{{ end }} in {{ $labels.metro }}
+          description: >-
+            {{ $value | humanizePercentage }} of wakeups in the last hour took longer than
+            32 ms (budget 1 %, burn rate above 14.4x over both 1h and 5m). At this rate
+            2 % of a 30-day error budget is spent every hour.
+          runbook_url: https://github.com/emahmudov/unikraft-cloud-observability/blob/main/docs/runbooks.md#unikraftwakeupslofastburn
+
+      - alert: UnikraftWakeupSLOSlowBurn
+        expr: |
+          (1 - metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate6h) > (6 * 0.01)
+          and
+          (1 - metro_instance_uuid:instance_wakeup_sli_32ms:ratio_rate30m) > (6 * 0.01)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            Wakeup SLO burning slowly for {{ with printf "ukc_instance_info{instance_uuid='%s'}" $labels.instance_uuid | query }}{{ . | first | label "instance_name" }}{{ else }}{{ $labels.instance_uuid }}{{ end }} in {{ $labels.metro }}
+          description: >-
+            {{ $value | humanizePercentage }} of wakeups in the last 6 hours took longer
+            than 32 ms (budget 1 %, burn rate above 6x over both 6h and 30m). At this rate
+            5 % of a 30-day error budget is spent every 6 hours.
+          runbook_url: https://github.com/emahmudov/unikraft-cloud-observability/blob/main/docs/runbooks.md#unikraftwakeupsloslowburn
+
+      - alert: UnikraftEndpointProbeFailing
+        expr: target:probe_success:ratio_avg5m < 0.8
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: >-
+            Endpoint of {{ $labels.instance_name }} ({{ $labels.metro }}) fails synthetic probes
+          description: >-
+            Only {{ $value | humanizePercentage }} of blackbox probes to {{ $labels.instance }}
+            succeeded over the last 5 minutes (threshold 80 %).
+          runbook_url: https://github.com/emahmudov/unikraft-cloud-observability/blob/main/docs/runbooks.md#unikraftendpointprobefailing
+
+      - alert: UnikraftEndpointSlow
+        expr: avg_over_time(probe_duration_seconds{job="blackbox"}[10m]) > 1.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            Endpoint of {{ $labels.instance_name }} ({{ $labels.metro }}) is slow from the probe location
+          description: >-
+            Blackbox probes to {{ $labels.instance }} averaged {{ $value | humanizeDuration }}
+            over 10 minutes (threshold 1.5 s). Probes run from a laptop in Baku, so the
+            figure includes the network path, DNS and TLS, not only the platform.
+          runbook_url: https://github.com/emahmudov/unikraft-cloud-observability/blob/main/docs/runbooks.md#unikraftendpointslow
+
+      - alert: UnikraftRequestsQueued
+        expr: max_over_time(instance_nqueued{job="instances"}[5m]) > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            Requests are queueing for {{ with printf "ukc_instance_info{instance_uuid='%s'}" $labels.instance_uuid | query }}{{ . | first | label "instance_name" }}{{ else }}{{ $labels.instance_uuid }}{{ end }} in {{ $labels.metro }}
+          description: >-
+            Up to {{ $value }} requests waited in the platform queue during the last
+            5 minutes, for at least 10 minutes in a row.
+          runbook_url: https://github.com/emahmudov/unikraft-cloud-observability/blob/main/docs/runbooks.md#unikraftrequestsqueued
+
+      - alert: UnikraftInstanceCrashRestart
+        expr: |
+          (increase(instance_restart_count{job="instances"}[30m]) > 0)
+          or
+          (instance_restart_count{job="instances"} > 0 unless instance_restart_count{job="instances"} offset 30m)
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            {{ with printf "ukc_instance_info{instance_uuid='%s'}" $labels.instance_uuid | query }}{{ . | first | label "instance_name" }}{{ else }}{{ $labels.instance_uuid }}{{ end }} in {{ $labels.metro }} was restarted by the platform
+          description: >-
+            instance_restart_count grew during the last 30 minutes (the platform restarts an
+            instance after it crashes, according to its restart policy).
+          runbook_url: https://github.com/emahmudov/unikraft-cloud-observability/blob/main/docs/runbooks.md#unikraftinstancecrashrestart
+
+      - alert: UkcBridgeStale
+        expr: |
+          (time() - ukc_bridge_last_success_timestamp_seconds > 120)
+          or
+          absent(ukc_bridge_last_success_timestamp_seconds)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            ukc-bridge has not completed a full inventory poll for more than 2 minutes
+          description: >-
+            The bridge exports instance names and console logs. Without it the dashboards
+            lose instance names and Loki stops receiving console output.
+          runbook_url: https://github.com/emahmudov/unikraft-cloud-observability/blob/main/docs/runbooks.md#ukcbridgestale
+
+      - alert: AlloyRemoteWriteFailing
+        expr: rate(prometheus_remote_storage_samples_failed_total[5m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            Alloy fails to write samples to Mimir
+          description: >-
+            {{ $value | humanize }} samples per second fail to reach Mimir. Partial failures
+            are visible here; a total outage stops this metric too, which the Watchdog
+            heartbeat makes visible.
+          runbook_url: https://github.com/emahmudov/unikraft-cloud-observability/blob/main/docs/runbooks.md#alloyremotewritefailing
+
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: >-
+            Dead man's switch: always firing
+          description: >-
+            This alert always fires. If its heartbeat stops arriving, the rule evaluation
+            or notification path is broken.
+          runbook_url: https://github.com/emahmudov/unikraft-cloud-observability/blob/main/docs/runbooks.md#watchdog

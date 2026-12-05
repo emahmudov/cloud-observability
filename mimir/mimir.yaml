@@ -1,0 +1,97 @@
+# Grafana Mimir 3.2.7, monolithic mode (one process runs every component).
+# The Alertmanager is not part of the "all" target in Mimir, so it is added
+# explicitly.
+# Single tenant: multitenancy is off, so all data belongs to tenant "anonymous".
+# Storage is the local filesystem (named volume at /data); rings live in memory
+# because there is only one replica of each component.
+target: all,alertmanager
+multitenancy_enabled: false
+
+server:
+  http_listen_port: 9009
+  grpc_listen_port: 9095
+  log_level: info
+  log_format: logfmt
+
+usage_stats:
+  enabled: false
+
+common:
+  storage:
+    backend: filesystem
+    filesystem:
+      dir: /data/common
+
+blocks_storage:
+  backend: filesystem
+  filesystem:
+    dir: /data/blocks
+  bucket_store:
+    sync_dir: /data/tsdb-sync
+  tsdb:
+    dir: /data/tsdb
+
+compactor:
+  data_dir: /data/compactor
+  sharding_ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: inmemory
+
+distributor:
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: inmemory
+
+ingester:
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: inmemory
+    replication_factor: 1
+    final_sleep: 0s
+    min_ready_duration: 0s
+
+store_gateway:
+  sharding_ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: inmemory
+    replication_factor: 1
+
+ruler:
+  rule_path: /data/ruler
+  alertmanager_url: http://localhost:9009/alertmanager
+  poll_interval: 30s
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: inmemory
+
+# Rules are files: /etc/mimir/rules/<tenant>/<namespace>.yaml
+ruler_storage:
+  backend: local
+  local:
+    directory: /etc/mimir/rules
+
+alertmanager:
+  data_dir: /data/alertmanager
+  external_url: http://localhost:9009/alertmanager
+  sharding_ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: inmemory
+    replication_factor: 1
+
+# Alertmanager configuration is a file: /etc/mimir/alertmanager/<tenant>.yaml
+alertmanager_storage:
+  backend: local
+  local:
+    path: /etc/mimir/alertmanager
+
+limits:
+  ingestion_rate: 20000
+  ingestion_burst_size: 400000
+  ruler_max_rules_per_rule_group: 50
+  compactor_blocks_retention_period: 15d

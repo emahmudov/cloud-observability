@@ -1,0 +1,36 @@
+# Provisioned data sources (read-only in the UI).
+apiVersion: 1
+
+datasources:
+  - name: Mimir
+    uid: mimir
+    type: prometheus
+    access: proxy
+    url: http://mimir:9009/prometheus
+    isDefault: true
+    editable: false
+    jsonData:
+      prometheusType: Mimir
+      timeInterval: 15s
+      httpMethod: POST
+      manageAlerts: true
+      alertmanagerUid: mimir-am
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      maxLines: 1000
+
+  - name: Mimir Alertmanager
+    uid: mimir-am
+    type: alertmanager
+    access: proxy
+    url: http://mimir:9009
+    editable: false
+    jsonData:
+      implementation: mimir
+      handleGrafanaManagedAlerts: false

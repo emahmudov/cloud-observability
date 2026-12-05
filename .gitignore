@@ -1,0 +1,9 @@
+# Local secrets and machine-specific settings: never commit.
+.env
+*.local
+*.secret
+# Local data and caches
+data/
+__pycache__/
+*.pyc
+.DS_Store

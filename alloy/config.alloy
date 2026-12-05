@@ -1,0 +1,241 @@
+// Grafana Alloy v1.22: collection pipeline for a Unikraft Cloud account.
+//
+//   Unikraft metrics API (5 metros) ──┐
+//   blackbox probes (3 endpoints) ────┼─> prometheus.remote_write ─> Mimir
+//   self-monitoring (stack + bridge) ─┘
+//   ukc-bridge (console logs, alert notifications) ─> loki.source.api ─> loki.process ─> Loki
+//
+// The API token is read from the Docker secret /run/secrets/ukc_token and never
+// appears in this file or in the environment.
+
+logging {
+	level  = "info"
+	format = "logfmt"
+}
+
+// ---------------------------------------------------------------------------
+// 1. Unikraft Cloud platform metrics, one target per metro.
+//    The job name "instances" is kept on purpose: the official Unikraft Grafana
+//    dashboard filters on job="instances". The endpoint labels series only with
+//    instance_uuid; scraping adds instance=<API host> and metro=<metro>.
+// ---------------------------------------------------------------------------
+prometheus.scrape "instances" {
+	job_name        = "instances"
+	scheme          = "https"
+	metrics_path    = "/v1/instances/metrics"
+	scrape_interval = "15s"
+	scrape_timeout  = "10s"
+
+	targets = [
+		{"__address__" = "api.dal.unikraft.cloud", "metro" = "dal"},
+		{"__address__" = "api.fra.unikraft.cloud", "metro" = "fra"},
+		{"__address__" = "api.sfo.unikraft.cloud", "metro" = "sfo"},
+		{"__address__" = "api.sin.unikraft.cloud", "metro" = "sin"},
+		{"__address__" = "api.was.unikraft.cloud", "metro" = "was"},
+	]
+
+	authorization {
+		type             = "Bearer"
+		credentials_file = "/run/secrets/ukc_token"
+	}
+
+	forward_to = [prometheus.relabel.instances.receiver]
+}
+
+// The Unikraft docs describe an "instance" label with the instance name, which
+// the live endpoint does not send today. If it ever does, it collides with the
+// scrape's own "instance" label and arrives as "exported_instance": keep it as
+// instance_name instead.
+prometheus.relabel "instances" {
+	rule {
+		source_labels = ["exported_instance"]
+		regex         = "(.+)"
+		target_label  = "instance_name"
+		replacement   = "$1"
+		action        = "replace"
+	}
+
+	rule {
+		regex  = "exported_instance"
+		action = "labeldrop"
+	}
+
+	forward_to = [prometheus.remote_write.mimir.receiver]
+}
+
+// ---------------------------------------------------------------------------
+// 2. Synthetic probes of the three demo endpoints. Every instance scales to
+//    zero after a 1 s cooldown and a probe arrives every 15 s, so each probe
+//    measures the cold path (wakeup + TLS + request) from this laptop.
+// ---------------------------------------------------------------------------
+prometheus.exporter.blackbox "endpoints" {
+	config = "{ modules: { http_2xx: { prober: http, timeout: 10s, http: { preferred_ip_protocol: ip4, ip_protocol_fallback: false, follow_redirects: true } } } }"
+
+	target {
+		name    = "demo-nginx"
+		address = "https://nameless-bird-7ctjbi2o.fra.unikraft.app/"
+		module  = "http_2xx"
+		labels  = {
+			"metro"         = "fra",
+			"instance_name" = "demo-nginx",
+			"s2z_mode"      = "stateless",
+		}
+	}
+
+	target {
+		name    = "demo-nginx-stateful"
+		address = "https://holy-frost-lpmrkxg7.fra.unikraft.app/"
+		module  = "http_2xx"
+		labels  = {
+			"metro"         = "fra",
+			"instance_name" = "demo-nginx-stateful",
+			"s2z_mode"      = "stateful",
+		}
+	}
+
+	target {
+		name    = "demo-nginx-was"
+		address = "https://fragrant-gorilla-qqhq2ok8.was.unikraft.app/"
+		module  = "http_2xx"
+		labels  = {
+			"metro"         = "was",
+			"instance_name" = "demo-nginx-was",
+			"s2z_mode"      = "stateless",
+		}
+	}
+}
+
+discovery.relabel "blackbox" {
+	targets = prometheus.exporter.blackbox.endpoints.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "blackbox"
+	}
+
+	// The exporter sets instance to its component id for every target; use the
+	// probed URL instead so each target has its own instance label.
+	rule {
+		source_labels = ["__param_target"]
+		target_label  = "instance"
+	}
+}
+
+prometheus.scrape "blackbox" {
+	job_name        = "blackbox"
+	targets         = discovery.relabel.blackbox.output
+	scrape_interval = "15s"
+	scrape_timeout  = "12s"
+	forward_to      = [prometheus.remote_write.mimir.receiver]
+}
+
+// ---------------------------------------------------------------------------
+// 3. Self-monitoring of the stack, every 30 s.
+// ---------------------------------------------------------------------------
+prometheus.exporter.self "alloy" { }
+
+discovery.relabel "alloy_self" {
+	targets = prometheus.exporter.self.alloy.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "alloy"
+	}
+
+	rule {
+		target_label = "instance"
+		replacement  = "alloy:12345"
+	}
+}
+
+prometheus.scrape "stack" {
+	job_name        = "stack"
+	scrape_interval = "30s"
+	scrape_timeout  = "10s"
+	targets         = array.concat(
+		discovery.relabel.alloy_self.output,
+		[
+			{"__address__" = "mimir:9009", "job" = "mimir"},
+			{"__address__" = "loki:3100", "job" = "loki"},
+			{"__address__" = "grafana:3000", "job" = "grafana"},
+			{"__address__" = "bridge:8080", "job" = "bridge"},
+		],
+	)
+	forward_to = [prometheus.remote_write.mimir.receiver]
+}
+
+prometheus.remote_write "mimir" {
+	endpoint {
+		url = "http://mimir:9009/api/v1/push"
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 4. Logs. The bridge pushes console lines ({source="unikraft-console"}) and
+//    alert notifications ({source="alertmanager"}) in Loki push format.
+// ---------------------------------------------------------------------------
+loki.source.api "bridge" {
+	http {
+		listen_address = "0.0.0.0"
+		listen_port    = 3500
+	}
+	use_incoming_timestamp = true
+	forward_to             = [loki.process.console.receiver]
+}
+
+// Unikraft console lines look like
+//   [    0.001297] ERR:  [libvirtio_bus]  Failed to find the driver ...
+// A boot that is cut off mid-line is continued by the next boot on the same
+// line, so the regex takes the last "[ time] LEVEL: [component]" header.
+// level becomes a label (a handful of values); component goes to structured
+// metadata so it does not create streams.
+loki.process "console" {
+	stage.match {
+		selector = "{source=\"unikraft-console\"}"
+
+		stage.regex {
+			expression = "^.*\\[\\s*(?P<ktime>\\d+\\.\\d+)\\]\\s+(?P<level>CRIT|ERR|Warn|WARN|WRN|Info|INFO|dbg|DBG):\\s+\\[(?P<component>[^\\]]+)\\]"
+		}
+
+		stage.template {
+			source   = "level"
+			template = "{{ if .Value }}{{ if eq .Value \"Warn\" \"WRN\" }}WARN{{ else if eq .Value \"Info\" }}INFO{{ else if eq .Value \"dbg\" \"DBG\" }}DEBUG{{ else }}{{ .Value }}{{ end }}{{ end }}"
+		}
+
+		stage.labels {
+			values = {
+				level = "",
+			}
+		}
+
+		stage.structured_metadata {
+			values = {
+				component = "",
+			}
+		}
+	}
+
+	// Exposed by Alloy as loki_process_custom_console_errors_total, with the
+	// stream labels (source, metro, instance_name, level).
+	stage.match {
+		selector = "{source=\"unikraft-console\", level=\"ERR\"}"
+
+		stage.metrics {
+			metric.counter {
+				name              = "console_errors_total"
+				description       = "Unikraft console lines logged at level ERR."
+				match_all         = true
+				action            = "inc"
+				max_idle_duration = "24h"
+			}
+		}
+	}
+
+	forward_to = [loki.write.loki.receiver]
+}
+
+loki.write "loki" {
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+	}
+}

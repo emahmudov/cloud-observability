@@ -1,0 +1,3 @@
+# Alerting is handled by the Mimir ruler and Alertmanager (data source "Mimir Alertmanager").
+# No Grafana-managed alerting resources are provisioned.
+apiVersion: 1
