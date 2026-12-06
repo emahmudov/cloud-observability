@@ -7,3 +7,7 @@ data/
 __pycache__/
 *.pyc
 .DS_Store
+
+# Frozen copy on Unikraft Cloud: exported data and blocks
+unikraft/data.om
+unikraft/blocks/

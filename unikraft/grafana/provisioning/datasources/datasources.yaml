@@ -1,0 +1,13 @@
+# The uid stays "mimir" so the repository's dashboards work unchanged.
+apiVersion: 1
+datasources:
+  - name: Prometheus (frozen night)
+    uid: mimir
+    type: prometheus
+    access: proxy
+    url: http://vitrine-prometheus.internal:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s
+      httpMethod: POST

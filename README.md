@@ -2,7 +2,7 @@
 
 A local observability stack for a Unikraft Cloud account, built on the Grafana stack: Alloy collects, Mimir stores the metrics and evaluates the rules, Loki keeps the logs and Grafana shows both. It scrapes the platform metrics of all five metros, probes three scale-to-zero endpoints from outside, ships the unikernel console logs, and defines a service level objective (SLO) for wakeup latency with multi-window burn-rate alerts and a runbook for every alert.
 
-Everything runs in Docker on one machine and listens on 127.0.0.1 only. The workloads are three nginx instances on Unikraft Cloud with scale-to-zero turned on. There is no Tempo, because the platform exposes metrics and logs but no traces.
+Everything runs in Docker on one machine and listens on 127.0.0.1 only. The workloads are three nginx instances on Unikraft Cloud with scale-to-zero turned on. There is no Tempo, because the platform exposes metrics and logs but no traces. A frozen, read-only copy of the measured night runs on Unikraft Cloud itself and can be opened in a browser; see [Live copy on Unikraft Cloud](#live-copy-on-unikraft-cloud).
 
 ## What it found
 
@@ -133,6 +133,37 @@ The stat panels at the top show the last hour before the end of the range, 12:00
 
 ![The Fleet dashboard over one hour on 6 December, times in Baku (UTC+4)](docs/img/fleet.png)
 
+## Live copy on Unikraft Cloud
+
+The measured night also runs on Unikraft Cloud itself, so it can be opened without running anything: **https://winter-shape-g6a7ldab.dal.unikraft.app**. Grafana allows anonymous read-only access there, and the dashboards open on the measured night.
+
+The copy is frozen. It scrapes nothing and holds no API token, because it only serves the data that the full stack collected. Two instances run in the `dal` metro, which has no demo instances:
+
+| Instance | Image | Size | Scale-to-zero |
+|---|---|---|---|
+| vitrine-prometheus | `prom/prometheus:v3.1.0` with an empty scrape configuration | 512 MiB, 1 vCPU, a 128 MiB volume with the TSDB | stateful, 10 s cooldown, reachable only on the private network as `vitrine-prometheus.internal` |
+| vitrine-grafana | `grafana/grafana:13.3.2` with the dashboards and the data source baked in | 512 MiB, 1 vCPU | stateful, 60 s cooldown, public on port 443 |
+
+When nobody looks, both instances sit in standby and use no CPU. On 6 December, with both asleep, the dashboard page answered from Baku in 1.1 s, and the first query through it woke Prometheus over the private network and returned in 0.8 s. So traffic on the private network wakes a scaled-to-zero instance just as public traffic does, and the backend needs no public port.
+
+The data went from Mimir to the volume in three steps. `unikraft/export_tsdb.py` exports the series that the dashboards use as OpenMetrics text, 433 series and about 1.07 million samples. `promtool tsdb create-blocks-from openmetrics` turns them into nine blocks of up to two hours, 4 MiB in all, and `unikraft volume import` copies the blocks onto the volume. A wakeup counter read through the copy gives the same 3,542 wakeups as Mimir. `unikraft/build_dashboards.py` fixes the dashboards to the measured night and replaces the Loki panels with a note, because the copy has no logs.
+
+```bash
+export UNIKRAFT_PROFILE_ENV=true UKC_METRO=dal UKC_TOKEN="$(cat ~/.config/unikraft/token)"
+unikraft build unikraft/prometheus --output <org>/vitrine-prometheus:latest
+unikraft build unikraft/grafana --output <org>/vitrine-grafana:latest
+unikraft volumes create --name vitrine-prometheus-data --size 128M
+unikraft volumes import vitrine-prometheus-data --source ./blocks
+unikraft run --name vitrine-prometheus -m 512M --volume vitrine-prometheus-data:/prometheus \
+  --scale-to-zero policy=on,cooldown-time=10000,stateful=true --image <org>/vitrine-prometheus:latest
+unikraft run --name vitrine-grafana -m 512M -p 443:3000/tls+http \
+  --scale-to-zero policy=on,cooldown-time=60000,stateful=true \
+  -e GF_AUTH_ANONYMOUS_ENABLED=true -e GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer -e GF_SECURITY_ADMIN_PASSWORD=<generated> \
+  --image <org>/vitrine-grafana:latest
+```
+
+The Grafana instance gets the same hardening settings as the local one (no sign-up, no usage reporting, no external snapshots); the full list of `-e` flags is in `unikraft/README.md`.
+
 ## Quick start
 
 You need Docker with Compose v2, Python 3 to regenerate the dashboards, and a Unikraft Cloud account.
@@ -194,6 +225,7 @@ mimir/mimir.yaml
 mimir/rules/anonymous/unikraft.yaml  recording and alerting rules
 mimir/alertmanager/anonymous.yaml    routes, receivers and inhibition
 scripts/check.sh                     readiness and data checks (make check)
+unikraft/                            frozen copy on Unikraft Cloud: export, dashboards, images
 ```
 
 ## Clean up

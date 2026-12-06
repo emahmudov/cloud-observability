@@ -1,0 +1,5 @@
+# No scrape targets: the TSDB on the volume holds the measured night
+# (exported from Mimir with unikraft/export_tsdb.py), and nothing is added.
+global:
+  scrape_interval: 1h
+scrape_configs: []
