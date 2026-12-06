@@ -156,8 +156,8 @@
           "refId": "A",
           "expr": "count by (state) (ukc_instance_state{metro=~\"$metro\", instance_name=~\"$instance\"})",
           "legendFormat": "{{state}}",
-          "range": true,
-          "instant": false,
+          "range": false,
+          "instant": true,
           "format": "time_series",
           "editorMode": "code"
         }
@@ -279,16 +279,8 @@
             }
           ],
           "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
+            "mode": "fixed",
+            "fixedColor": "text"
           },
           "custom": {
             "fillOpacity": 80,

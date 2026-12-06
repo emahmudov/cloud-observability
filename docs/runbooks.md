@@ -20,7 +20,7 @@ Two facts help with almost every alert. Platform series carry only `instance_uui
 
 ## UnikraftWakeupSLOFastBurn
 
-**Meaning.** Over both the last hour and the last 5 minutes, more than 14.4 % of an instance's wakeups took longer than its metro's objective. At this rate 2 % of a 30-day error budget goes every hour.
+**Meaning.** Over both the last hour and the last 5 minutes, more than 14.4% of an instance's wakeups took longer than its metro's objective. At this rate 2% of a 30-day error budget goes every hour.
 
 **Impact.** Requests that hit a scaled-to-zero instance wait longer before the instance runs. Users far from the metro may not notice, because the network costs more than the wakeup (see the findings in the README), but nearby users and chained services will.
 
@@ -28,14 +28,14 @@ Two facts help with almost every alert. Platform series carry only `instance_uui
 - Which instances and metros burn: the "Burn rate by window" panel of the Wakeup SLO dashboard, or `(1 - metro_instance_uuid:instance_wakeup_sli:ratio_rate5m) / 0.01`.
 - Where the wakeups land: the latency heatmap, or `sum by (le) (increase(instance_wakeup_latency_seconds_bucket{instance_uuid="<uuid>"}[30m]))`. A whole distribution that moved points to the host or the metro; a new tail points to contention.
 - Whether all instances of the metro move together. If they do, the cause is platform-side; if only one moves, compare its image, memory size and scale-to-zero mode with the others in the inventory table.
-- Errors around the same time: `{source="unikraft-console", instance_name="<name>", level="ERR"}` and the "ERR lines per start" panel, where a steady 3 is normal.
+- Errors around the same time: `{source="unikraft-console", instance_name="<name>", level="ERR"}` and the "ERR lines per start (5m)" panel, where a steady 3 is normal.
 - Restarts: `increase(instance_restart_count{instance_uuid="<uuid>"}[1h])`.
 
 **Fix.** A change of your own (image, memory, mode) gets rolled back. A platform-side regression gets reported to Unikraft with the time range and the heatmap. If the metro has really become slower for good, change its line in `metro:instance_wakeup_slo_objective:seconds` on purpose, with the new baseline in the commit message, never just to silence the page.
 
 ## UnikraftWakeupSLOSlowBurn
 
-**Meaning.** Over both the last 6 hours and the last 30 minutes, more than 6 % of an instance's wakeups missed the objective. At this rate 5 % of a 30-day budget goes every 6 hours.
+**Meaning.** Over both the last 6 hours and the last 30 minutes, more than 6% of an instance's wakeups missed the objective. At this rate 5% of a 30-day budget goes every 6 hours.
 
 **Impact.** No emergency, but the monthly budget will run out if the trend holds. This is a ticket for working hours.
 
@@ -49,13 +49,13 @@ Two facts help with almost every alert. Platform series carry only `instance_uui
 
 **Impact.** The wakeup latency of that metro is collected but not judged.
 
-**Check.** Let the instances run for a few hours, then read the baseline: `sum by (le) (increase(instance_wakeup_latency_seconds_bucket{metro="<metro>"}[6h]))`. Pick the lowest bucket edge that holds at least 99 % of the wakeups, with some margin.
+**Check.** Let the instances run for a few hours, then read the baseline: `sum by (le) (increase(instance_wakeup_latency_seconds_bucket{metro="<metro>"}[6h]))`. Pick the lowest bucket edge that holds at least 99% of the wakeups, with some margin.
 
 **Fix.** Add one line for the metro to the objectives rule in `mimir/rules/anonymous/unikraft.yaml`, with the bucket edge as the value and as the `le` label (spelled as Mimir stores it, for example `"0.032"`). The ruler picks up the file within 30 seconds.
 
 ## UnikraftEndpointProbeFailing
 
-**Meaning.** Fewer than 80 % of the blackbox probes to an endpoint succeeded over 5 minutes.
+**Meaning.** Fewer than 80% of the blackbox probes to an endpoint succeeded over 5 minutes.
 
 **Impact.** Users of that endpoint get errors or time-outs. Probes run from this machine, so a local network problem looks the same at first.
 
@@ -71,7 +71,7 @@ Two facts help with almost every alert. Platform series carry only `instance_uui
 
 **Meaning.** Probes to an endpoint averaged more than 1.5 s over 10 minutes.
 
-**Impact.** The cold path is slow for clients near the probe location. On 5 December 2026 the averages from Baku were 0.38 s and 0.43 s for the fra instances and 0.74 s for was, so 1.5 s is about twice the slowest normal value.
+**Impact.** The cold path is slow for clients near the probe location. Over the night of 5 to 6 December 2026 the 95th percentile from Baku was 0.39 s and 0.43 s for the fra instances and 0.66 s for the `was` instance, so 1.5 s is more than twice the slowest normal value.
 
 **Check.** Split the time on the "Probe phases" panel. Slow `resolve` points to DNS, slow `connect` and `tls` to the network path, and slow `processing` to the wakeup or the application, so compare it with the wakeup latency of the same instance. A rise in `instance_nqueued` means requests wait at the platform.
 
@@ -99,7 +99,7 @@ Two facts help with almost every alert. Platform series carry only `instance_uui
 
 ## UkcBridgeStale
 
-**Meaning.** The bridge has not finished a full inventory poll of all metros for more than 2 minutes, or it is not exporting its metrics at all.
+**Meaning.** The last full inventory poll of all metros is more than 2 minutes old and has stayed so for 2 more minutes, or the bridge is not exporting its metrics at all.
 
 **Impact.** Dashboards and alerts lose instance names, new instances get no console logs, and Loki stops receiving console output. Platform metrics and the SLO keep working.
 
@@ -119,10 +119,10 @@ Two facts help with almost every alert. Platform series carry only `instance_uui
 
 ## Watchdog
 
-**Meaning.** This alert always fires. It reaches the bridge through Alertmanager every 5 minutes as a heartbeat.
+**Meaning.** This alert always fires. It reaches the bridge through Alertmanager as a heartbeat on the `heartbeat` route, every five to six minutes, because Alertmanager checks the five-minute repeat interval once a minute.
 
 **Impact.** None while it fires. If the heartbeats stop, rule evaluation, Alertmanager or the bridge is broken, and no other alert can be trusted.
 
-**Check.** The latest heartbeat in Loki: `{source="alertmanager", status="firing"} |= "alertname=Watchdog"`. If it is missing, check `docker compose ps`, the Mimir ruler with `curl -s http://127.0.0.1:9009/prometheus/api/v1/rules` and the bridge logs.
+**Check.** The latest heartbeat in Loki: `{source="alertmanager"} |= "alertname=Watchdog"`. Heartbeats carry `route="heartbeat"` since 13:07 UTC on 6 December 2026; before that they were logged under `route="ticket"`, so count tickets with `!= "Watchdog"`. If it is missing, check `docker compose ps`, the Mimir ruler with `curl -s http://127.0.0.1:9009/prometheus/api/v1/rules` and the bridge logs.
 
 **Fix.** Restore whichever part is down. In a real deployment the heartbeat goes to an external dead man's switch, which pages when it stops arriving.

@@ -922,8 +922,8 @@
     },
     {
       "type": "timeseries",
-      "title": "ERR lines per boot (5m)",
-      "description": "Console lines at level ERR divided by instance starts. Measured on 06.12.2026: a stateless boot logs three virtio ERR lines (libvirtio_bus, libvirtio_mmio) and a stateful resume logs three libukp startdata ERR lines, so a steady 3 is the baseline; a change means new errors.",
+      "title": "ERR lines per start (5m)",
+      "description": "Console lines at level ERR divided by instance starts. Measured on the night of 5 to 6 December 2026: a stateless boot logs three virtio ERR lines (libvirtio_bus, libvirtio_mmio) and a stateful resume logs three libukp startdata ERR lines, so a steady 3 is the baseline; a change means new errors.",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"

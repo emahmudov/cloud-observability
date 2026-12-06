@@ -29,7 +29,7 @@ route:
 receivers:
   - name: heartbeat
     webhook_configs:
-      - url: http://bridge:8080/alerts/ticket
+      - url: http://bridge:8080/alerts/heartbeat
         send_resolved: true
   - name: page
     webhook_configs:

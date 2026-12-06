@@ -176,8 +176,9 @@ def heatmap(title: str, targets: list[dict], description: str = "", interval: st
 def state_timeline(title: str, targets: list[dict], mappings: list, description: str = "") -> dict:
     return {"type": "state-timeline", "title": title, "description": description, "datasource": MIMIR,
             "targets": targets,
-            "fieldConfig": {"defaults": {"mappings": mappings, "color": {"mode": "thresholds"},
-                                         "thresholds": steps(("text", None)),
+            # Fixed colour mode: with "thresholds" Grafana 13 colours and labels the bars by
+            # threshold range ("-∞+") and ignores the value mappings.
+            "fieldConfig": {"defaults": {"mappings": mappings, "color": {"mode": "fixed", "fixedColor": "text"},
                                          "custom": {"fillOpacity": 80, "lineWidth": 0}},
                             "overrides": []},
             "options": {"mergeValues": True, "showValue": "auto", "alignValue": "left", "rowHeight": 0.85,
@@ -287,13 +288,13 @@ def wakeup_slo() -> dict:
                      thresholds=steps(("green", None), ("orange", SLOW_BURN), ("red", FAST_BURN)), threshold_style="line",
                      description="Fast burn pages when both 1h and 5m exceed 14.4; slow burn tickets "
                                  "when both 6h and 30m exceed 6."), 12, 9)
-    L.add(timeseries("ERR lines per boot (5m)",
+    L.add(timeseries("ERR lines per start (5m)",
                      [prom('sum by (instance_name) (increase(loki_process_custom_console_errors_total{source="unikraft-console", metro=~"$metro", instance_name=~"$instance"}[5m]))'
                            ' / sum by (instance_name) (increase(instance_start_count{job="instances", metro=~"$metro"}[5m])' + NAMED + ")",
                            "{{instance_name}}")],
                      unit="none", decimals=1, fill=0,
-                     description="Console lines at level ERR divided by instance starts. Measured on "
-                                 "06.12.2026: a stateless boot logs three virtio ERR lines (libvirtio_bus, "
+                     description="Console lines at level ERR divided by instance starts. Measured on the night "
+                                 "of 5 to 6 December 2026: a stateless boot logs three virtio ERR lines (libvirtio_bus, "
                                  "libvirtio_mmio) and a stateful resume logs three libukp startdata ERR "
                                  "lines, so a steady 3 is the baseline; a change means new errors."), 12, 9)
 
@@ -345,7 +346,7 @@ def fleet() -> dict:
     L = Layout()
     L.row("State")
     L.add(stat("Instances by state",
-               [prom('count by (state) (ukc_instance_state{metro=~"$metro", instance_name=~"$instance"})', "{{state}}")],
+               [prom('count by (state) (ukc_instance_state{metro=~"$metro", instance_name=~"$instance"})', "{{state}}", instant=True)],
                "none", steps(("blue", None)), color_mode="value", graph="none", fixed_color="blue",
                description="Current state from the instances API (ukc_instance_state)."), 8, 7)
     L.add(state_timeline("Instance state over time (sampled every 15 s)",
@@ -446,7 +447,7 @@ def stack() -> dict:
                 description="ALERTS series written by the Mimir ruler."), 24, 7)
     L.add(logs("Alert notifications received by the bridge", '{source="alertmanager"}',
                description="Every Alertmanager webhook notification, one logfmt line per alert. "
-                           "The Watchdog heartbeat arrives about every 5 minutes."), 24, 10)
+                           "The Watchdog heartbeat arrives on the heartbeat route every five to six minutes."), 24, 10)
     return dashboard("ukc-stack", "Observability stack · Health",
                      "Health of the local LGTM stack: scrapes, ingestion, remote write, bridge and alerts.",
                      L, [])

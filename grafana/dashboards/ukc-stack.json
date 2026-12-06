@@ -946,7 +946,7 @@
     {
       "type": "logs",
       "title": "Alert notifications received by the bridge",
-      "description": "Every Alertmanager webhook notification, one logfmt line per alert. The Watchdog heartbeat arrives about every 5 minutes.",
+      "description": "Every Alertmanager webhook notification, one logfmt line per alert. The Watchdog heartbeat arrives on the heartbeat route every five to six minutes.",
       "datasource": {
         "type": "loki",
         "uid": "loki"

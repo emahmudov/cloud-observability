@@ -457,7 +457,7 @@ def poll_once(api: UkcApi, tails: dict[str, LogTail]) -> None:
 
 
 # --------------------------------------------------------------------------- alert webhooks
-ROUTES = {"/alerts/page": "page", "/alerts/ticket": "ticket"}
+ROUTES = {"/alerts/page": "page", "/alerts/ticket": "ticket", "/alerts/heartbeat": "heartbeat"}
 
 
 def handle_alerts(route: str, payload: dict) -> int:
